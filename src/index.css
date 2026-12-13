@@ -1,0 +1,387 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-back: cubic-bezier(0.34, 1.4, 0.64, 1);
+  /*
+   * Акцент — «R G B» без rgb(), чтобы Tailwind подставлял alpha в классах вида
+   * bg-riv-accent/20. Значение по умолчанию лаймовое; выбранный в настройках
+   * акцент перезаписывает эти переменные на <html> (см. src/accents.ts).
+   * --riv-on-accent — читаемый цвет текста на акценте (тёмный/белый).
+   */
+  --riv-accent: 132 204 22;
+  --riv-accent-hover: 163 230 53;
+  --riv-on-accent: #0A0A0F;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  background: #0a0a0f;
+  color: #e0e0e0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgb(var(--riv-accent) / 0.35);
+  color: #fff;
+}
+
+/* Единый видимый фокус только с клавиатуры — не мешает мышке */
+button:focus-visible,
+input:focus-visible,
+[role='switch']:focus-visible {
+  outline: 2px solid rgb(var(--riv-accent) / 0.7);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2a2a3a;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a4e;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/*
+ * Полностью убирает полосу прокрутки из раскладки, сам скролл (колесо, тач)
+ * остаётся. В узком левом баре это единственный надёжный способ центрирования:
+ * scrollbar-gutter резервирует место симметрично только там, где свойство
+ * поддерживается, а без полосы иконки центрируются по всей ширине бара всегда.
+ */
+.scrollbar-hidden {
+  scrollbar-width: none;
+}
+
+.scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+}
+
+/*
+ * Баннеры. transform и filter на картинке (или на её родителе) переводят её на
+ * GPU-путь растеризации: слой рисуется один раз и потом масштабируется, из-за
+ * чего при уменьшении даже 4K-баннер выглядит пиксельным, а при системном
+ * масштабировании Windows дополнительно апскейлится. Поэтому баннеры
+ * анимируем только через opacity и просим лучший алгоритм фильтрации.
+ */
+.banner-img {
+  image-rendering: high-quality;
+}
+
+/*
+ * Логотипи сборок — пиксель-арт. Сглаживание превращает резкие пиксели в кашу,
+ * поэтому масштабируем их без интерполяции (и в обычном, и в HiDPI-масштабе).
+ */
+.pixel-img,
+.pixel-img * {
+  image-rendering: pixelated;
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.glass {
+  background: rgba(20, 20, 29, 0.6);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Плита верхней панели: полупрозрачная капсула поверх баннера */
+.plate {
+  background: rgba(14, 14, 22, 0.55);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 6px 24px -8px rgba(0, 0, 0, 0.7);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideInLeft {
+  from { opacity: 0; transform: translateX(-40px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes zoomIn {
+  from { opacity: 0; transform: scale(1.08); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes scaleIn {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes scaleFadeIn {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* --- Новые анимации --- */
+
+@keyframes slideInRight {
+  from { opacity: 0; transform: translateX(48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes slideInUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideInDown {
+  from { opacity: 0; transform: translateY(-18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes popIn {
+  0% { opacity: 0; transform: scale(0.82); }
+  60% { opacity: 1; transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes fadeInBlur {
+  from { opacity: 0; backdrop-filter: blur(0px); }
+  to { opacity: 1; backdrop-filter: blur(20px); }
+}
+
+@keyframes coinPulse {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.28) rotate(-8deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+/* --- Анимации входа/выхода модалок и меню --- */
+
+@keyframes modalIn {
+  from { opacity: 0; transform: scale(0.92) translateY(14px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes modalOut {
+  from { opacity: 1; transform: scale(1) translateY(0); }
+  to { opacity: 0; transform: scale(0.96) translateY(8px); }
+}
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes menuIn {
+  from { opacity: 0; transform: scale(0.92) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes contentIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes consoleIn {
+  from { opacity: 0; transform: translateY(32px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes consoleOut {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(24px); }
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(2px); }
+}
+
+@keyframes shine {
+  from { transform: translateX(-130%) skewX(-15deg); }
+  to { transform: translateX(130%) skewX(-15deg); }
+}
+
+@keyframes pulseGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(var(--riv-accent) / 0.35); }
+  50% { box-shadow: 0 0 0 6px rgb(var(--riv-accent) / 0); }
+}
+
+.animate-fade-bg { animation: fadeIn 0.5s ease-out; }
+.animate-slide-left { animation: slideInLeft 0.45s ease-out; }
+.animate-zoom-in { animation: zoomIn 0.6s ease-out; }
+.animate-scale-in { animation: scaleIn 0.3s ease-out; }
+.animate-scale-fade { animation: scaleFadeIn 0.25s ease-out; }
+
+/* Длительность выхода согласована с Modal.EXIT_MS и useDelayedUnmount в App */
+.animate-modal-in { animation: modalIn 0.32s var(--ease-out-expo); }
+.animate-modal-out { animation: modalOut 0.2s ease-in forwards; }
+.animate-fade-out { animation: fadeOut 0.24s ease-in forwards; }
+.animate-menu-in { animation: menuIn 0.22s var(--ease-out-expo); transform-origin: bottom right; }
+.animate-content-in { animation: contentIn 0.28s var(--ease-out-expo); }
+.animate-console-in { animation: consoleIn 0.38s var(--ease-out-expo); }
+.animate-console-out { animation: consoleOut 0.24s ease-in forwards; }
+.animate-shake { animation: shake 0.4s ease-in-out; }
+.animate-pulse-glow { animation: pulseGlow 2s ease-in-out infinite; }
+
+/*
+ * fill-mode: backwards, а не both — иначе финальный transform анимации
+ * навсегда перебивает hover:scale, scale-105 и -translate-y-1/2 из Tailwind.
+ * Во время задержки элемент скрыт, после анимации действуют обычные стили.
+ */
+.animate-slide-right { animation: slideInRight 0.5s var(--ease-out-expo) backwards; }
+.animate-slide-up { animation: slideInUp 0.45s var(--ease-out-expo) backwards; }
+.animate-slide-down { animation: slideInDown 0.4s var(--ease-out-expo) backwards; }
+.animate-pop-in { animation: popIn 0.42s var(--ease-out-back) backwards; }
+.animate-fade-blur { animation: fadeInBlur 0.4s ease-out both; }
+.animate-coin-pulse { animation: coinPulse 0.5s var(--ease-out-back); }
+
+/* Каскадное появление списков: элемент получает style={{ '--i': index }} */
+.stagger-item {
+  animation: slideInRight 0.55s var(--ease-out-expo) backwards;
+  animation-delay: calc(var(--i, 0) * 55ms);
+}
+
+.stagger-up {
+  animation: slideInUp 0.45s var(--ease-out-expo) backwards;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+
+/*
+ * Блик на главной кнопке: псевдоэлемент проносится слева направо
+ * при наведении. Родитель обязан быть relative + overflow-hidden.
+ */
+.btn-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  background: linear-gradient(
+    105deg,
+    transparent 40%,
+    rgba(255, 255, 255, 0.3) 50%,
+    transparent 60%
+  );
+  transform: translateX(-130%) skewX(-15deg);
+  pointer-events: none;
+}
+
+.btn-shine:hover::after {
+  animation: shine 0.7s ease-out;
+}
+
+.btn-shine:disabled::after {
+  animation: none;
+}
+
+/*
+ * Премиальный range: трек заливается градиентом (цвет — инлайн, зависит от
+ * значения), ручка — белый шар с акцентным кантом, подпрыгивает при хвате.
+ */
+.riv-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #2a2a3a;
+  outline: none;
+  cursor: pointer;
+}
+
+.riv-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 4px solid rgb(var(--riv-accent));
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  cursor: grab;
+  transition: transform 0.18s var(--ease-out-back);
+}
+
+.riv-range::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+}
+
+.riv-range:active::-webkit-slider-thumb {
+  transform: scale(1.3);
+  cursor: grabbing;
+}
+
+.riv-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 4px solid rgb(var(--riv-accent));
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  cursor: grab;
+}
+
+/* Маска мягкого растворения у скроллящихся списков (верх/низ) */
+.edge-fade {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 28px,
+    black calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 28px,
+    black calc(100% - 28px),
+    transparent 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

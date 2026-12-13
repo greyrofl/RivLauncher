@@ -1,0 +1,34 @@
+[package]
+name = "riv-launcher"
+version = "1.0.0"
+description = "Riv Launcher - Custom Minecraft Launcher"
+authors = ["Grephteam"]
+license = "GPL-3.0-or-later"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "riv_launcher_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json", "stream", "multipart", "default-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tokio = { version = "1", features = ["process", "io-util", "fs"] }
+futures-util = "0.3"
+dirs = "5"
+sha1 = "0.10"
+sha2 = "0.10"
+base64 = "0.22"
+windows-registry = "0.6"
