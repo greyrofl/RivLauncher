@@ -4,11 +4,13 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_opener::OpenerExt;
 use tokio::io::AsyncWriteExt;
+use tokio::time::sleep;
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +68,15 @@ pub struct LauncherSettings {
     /// Обучающий тур по лаунчеру пройден (показывается один раз).
     #[serde(default)]
     pub tour_seen: bool,
+    /// Разовый тур по скрытию сборок в меню коллекции.
+    #[serde(default)]
+    pub packs_tour_seen: bool,
+    /// Каталог установленных сборок. Пусто — `%APPDATA%\.riv_launcher\instances`.
+    #[serde(default)]
+    pub instances_dir: String,
+    /// Стартовое скрытие всех сборок, кроме последней, уже применено.
+    #[serde(default)]
+    pub default_hidden_applied: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -633,6 +644,114 @@ pub async fn fetch_play_time(api_token: String, uuid: String) -> Result<Value, S
         .map_err(|e| format!("Некорректный ответ: {}", e))
 }
 
+/// Управление активной загрузкой: пауза и отмена по пути временного файла.
+#[derive(Default, Clone, Copy)]
+struct DownloadControl {
+    paused: bool,
+    cancel: bool,
+}
+
+fn download_controls() -> &'static Mutex<HashMap<String, DownloadControl>> {
+    static CONTROLS: OnceLock<Mutex<HashMap<String, DownloadControl>>> = OnceLock::new();
+    CONTROLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn download_state(path: &str) -> DownloadControl {
+    download_controls()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(path).copied())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn toggle_download_pause(dest_path: String) -> bool {
+    let mut map = download_controls().lock().unwrap();
+    let state = map.entry(dest_path).or_default();
+    state.paused = !state.paused;
+    state.paused
+}
+
+#[tauri::command]
+pub fn cancel_download(dest_path: String) {
+    let mut map = download_controls().lock().unwrap();
+    let state = map.entry(dest_path).or_default();
+    state.cancel = true;
+    state.paused = false;
+}
+
+pub const DOWNLOAD_CANCELLED: &str = "DOWNLOAD_CANCELLED";
+
+/// Текущий и новый каталоги сборок.
+#[tauri::command]
+pub fn get_instances_dir() -> String {
+    launcher::instances_dir().to_string_lossy().to_string()
+}
+
+fn move_dir_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            move_dir_recursive(&source, &target)?;
+            fs::remove_dir(&source)?;
+        } else {
+            match fs::rename(&source, &target) {
+                Ok(()) => {}
+                Err(_) => {
+                    fs::copy(&source, &target)?;
+                    fs::remove_file(&source)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_instances_dir(new_path: String) -> Result<String, String> {
+    let raw = new_path.trim();
+    if raw.is_empty() {
+        return Err("Укажите путь к папке сборок".to_string());
+    }
+    let target = PathBuf::from(raw);
+    let target = if target.is_absolute() {
+        target
+    } else {
+        launcher::launcher_dir().join(target)
+    };
+    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+
+    let current = launcher::instances_dir();
+    if target.starts_with(&current) || current.starts_with(&target) {
+        return Err("Новая папка не должна быть внутри текущей или содержать её".to_string());
+    }
+    if current != target {
+        if current.exists() {
+            move_dir_recursive(&current, &target).map_err(|e| e.to_string())?;
+            let _ = fs::remove_dir(&current);
+        }
+        let settings_path = launcher::launcher_dir().join("settings.json");
+        let mut settings: Value = fs::read_to_string(&settings_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        settings["instancesDir"] = serde_json::json!(target.to_string_lossy());
+        fs::write(&settings_path, serde_json::to_string_pretty(&settings).unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn open_path(app: AppHandle, path: String) -> Result<(), String> {
+    app.opener()
+        .open_path(&path, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn download_file(
     app: AppHandle,
@@ -669,7 +788,19 @@ pub async fn download_file(
     let mut speed: Option<u64> = None;
     let mut eta: Option<u64> = None;
 
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let state = download_state(&dest_path);
+        if state.cancel {
+            drop(out);
+            let _ = fs::remove_file(&dest);
+            download_controls().lock().unwrap().remove(&dest_path);
+            return Err(DOWNLOAD_CANCELLED.to_string());
+        }
+        if state.paused {
+            sleep(std::time::Duration::from_millis(100)).await;
+            continue;
+        }
+        let Some(chunk) = stream.next().await else { break };
         let chunk = chunk.map_err(|e| e.to_string())?;
         downloaded += chunk.len() as u64;
         out.write_all(&chunk).await.map_err(|e| e.to_string())?;
@@ -709,6 +840,7 @@ pub async fn download_file(
         }
     }
     out.flush().await.map_err(|e| e.to_string())?;
+    download_controls().lock().unwrap().remove(&dest_path);
 
     Ok(dest_path)
 }

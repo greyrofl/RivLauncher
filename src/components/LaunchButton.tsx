@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLauncherStore } from '../store';
 import { api } from '../api';
 import { CircularProgress, ProgressHoverCard } from './ProgressCard';
@@ -15,6 +15,9 @@ export default function LaunchButton() {
   const settings = useLauncherStore((s) => s.settings);
   const account = useLauncherStore((s) => s.account);
   const setShowAccount = useLauncherStore((s) => s.setShowAccount);
+  const downloadPaused = useLauncherStore((s) => s.downloadPaused);
+  const setDownloadPaused = useLauncherStore((s) => s.setDownloadPaused);
+  const zipPathRef = useRef('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [updateMenuOpen, setUpdateMenuOpen] = useState(false);
   const [selectOpen, setSelectOpen] = useState(false);
@@ -62,7 +65,9 @@ export default function LaunchButton() {
   const waitingForRelease = !!release;
 
   // Подпись статуса: меняется ключом, чтобы текст кроссфейдился при смене статуса
-  const statusLabel = waitingForRelease && release
+  const statusLabel = downloadPaused && status === 'downloading'
+    ? 'Загрузка на паузе'
+    : waitingForRelease && release
     ? `Выход сборки — ${release.label}`
     : status === 'installed' && isMajorUpdate && selectedPack
       ? `Требуется обновление до v${selectedPack.version}`
@@ -176,6 +181,8 @@ export default function LaunchButton() {
     if (!selectedPack) return;
     const launcherDir = await api.getLauncherDir();
     const zipPath = `${launcherDir}\\temp\\${selectedPack.id}.zip`;
+    zipPathRef.current = zipPath;
+    setDownloadPaused(false);
     const attemptInstall = async (retryLeft: number): Promise<void> => {
       if (retryLeft < 0) {
         throw new Error('Не удалось скачать и распаковать сборку после повторных попыток');
@@ -200,6 +207,25 @@ export default function LaunchButton() {
       }
     };
     await attemptInstall(3);
+  };
+
+  const togglePause = async () => {
+    if (!zipPathRef.current) return;
+    try {
+      setDownloadPaused(await api.toggleDownloadPause(zipPathRef.current));
+    } catch {
+      // Команда недоступна — оставляем предыдущее состояние.
+    }
+  };
+
+  const cancelInstall = async () => {
+    if (!zipPathRef.current) return;
+    try {
+      await api.cancelDownload(zipPathRef.current);
+    } catch {
+      // Если отмена не дошла, загрузка всё равно завершится ошибкой.
+    }
+    setDownloadPaused(false);
   };
 
   const launchPack = async () => {
@@ -312,6 +338,7 @@ export default function LaunchButton() {
       await api.setInstalledVersion(selectedPack.id, selectedPack.version);
       setPackState(selectedPack.id, { status: 'installed', launchProgress: undefined, updateAvailable: false, updateStatus: 'none' });
     } finally {
+      setDownloadPaused(false);
       setDownloadingPackId(null);
     }
   };
@@ -361,7 +388,12 @@ export default function LaunchButton() {
           setPackState(selectedPack.id, { status: 'installed', updateAvailable: false, updateStatus: 'none' });
           setDownloadingPackId(null);
         } catch (e: any) {
-          setPackState(selectedPack.id, { status: 'error', error: e?.message || String(e) });
+          setDownloadPaused(false);
+          if (String(e).includes('DOWNLOAD_CANCELLED')) {
+            setPackState(selectedPack.id, { status: 'not_installed', progress: undefined });
+          } else {
+            setPackState(selectedPack.id, { status: 'error', error: e?.message || String(e) });
+          }
           setDownloadingPackId(null);
         }
         return;
@@ -608,6 +640,27 @@ export default function LaunchButton() {
           )}
         </div>
       </div>
+
+      {status === 'downloading' && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void togglePause()}
+            className="px-4 py-1.5 rounded-full bg-riv-surface-light/80 border border-riv-border text-xs
+                       font-semibold text-riv-text hover:border-riv-text-muted transition-colors cursor-pointer"
+          >
+            {downloadPaused ? 'Продолжить' : 'Пауза'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void cancelInstall()}
+            className="px-4 py-1.5 rounded-full bg-red-500/10 border border-red-500/30 text-xs
+                       font-semibold text-red-400 hover:bg-red-500/20 transition-colors cursor-pointer"
+          >
+            Отмена
+          </button>
+        </div>
+      )}
 
       <div className="absolute -bottom-7 right-0 whitespace-nowrap">
         <span key={statusLabel} className="inline-block text-xs text-riv-text-muted animate-content-in">

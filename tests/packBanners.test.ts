@@ -60,6 +60,7 @@ test('selects a banner at startup and draws again when returning to the tab', as
 
   store.getState().selectPack('riv_b');
   expect(store.getState().selectedPackBanner).toBe(fields);
+  store.getState().togglePackHidden('nova_a');
   store.getState().selectFamily('nova_a');
   expect(store.getState().selectedPackBanner).toBe(mountains);
   store.getState().selectFamily('riv');
@@ -82,6 +83,7 @@ test('draws only when opening a tab from the packs menu', async () => {
   // Reopen the same tab via the sidebar while the menu covers it.
   store.getState().setShowPacksMenu(true);
   random.mockReturnValue(0.99);
+  store.getState().togglePackHidden('nova_a');
   store.getState().selectFamily('nova_a');
   expect(store.getState().showPacksMenu).toBe(false);
   expect(store.getState().selectedPackBanner).toBe(mountains);

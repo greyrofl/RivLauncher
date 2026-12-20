@@ -353,6 +353,17 @@ pub fn launcher_dir() -> PathBuf {
 }
 
 pub fn instances_dir() -> PathBuf {
+    let settings = launcher_dir().join("settings.json");
+    if let Ok(text) = fs::read_to_string(&settings) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(path) = value["instancesDir"].as_str() {
+                let trimmed = path.trim();
+                if !trimmed.is_empty() {
+                    return PathBuf::from(trimmed);
+                }
+            }
+        }
+    }
     launcher_dir().join("instances")
 }
 

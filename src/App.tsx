@@ -14,7 +14,7 @@ import CustomizeSkinModal from './components/CustomizeSkinModal';
 import AddonsModal from './components/AddonsModal';
 import ConsoleOverlay from './components/ConsoleOverlay';
 import UpdateModal from './components/UpdateModal';
-import OnboardingTour from './components/OnboardingTour';
+import OnboardingTour, { PACKS_TOUR_STEPS } from './components/OnboardingTour';
 import { useDelayedUnmount } from './components/ui/useDelayedUnmount';
 
 /* Длительность exit-анимаций оверлеев (согласована с index.css) */
@@ -50,6 +50,9 @@ export default function App() {
   const tourSeen = useLauncherStore((s) => !!s.settings.tourSeen);
   const showTour = useLauncherStore((s) => s.showTour);
   const setShowTour = useLauncherStore((s) => s.setShowTour);
+  const showPacksTour = useLauncherStore((s) => s.showPacksTour);
+  const setShowPacksTour = useLauncherStore((s) => s.setShowPacksTour);
+  const packsTourSeen = useLauncherStore((s) => !!s.settings.packsTourSeen);
   const loading = useLauncherStore((s) => s.loading);
   const launcherOutdated = useLauncherStore((s) => s.launcherOutdated);
   const bootStarted = useRef(false);
@@ -74,6 +77,19 @@ export default function App() {
   const finishTour = () => {
     setShowTour(false);
     void useLauncherStore.getState().markTourSeen();
+  };
+
+  // Продолжение обучения: при первом открытии коллекции показываем,
+  // что сборки можно скрывать.
+  useEffect(() => {
+    if (!showPacksMenu || !tourSeen || packsTourSeen || showTour || showPacksTour) return;
+    const t = setTimeout(() => setShowPacksTour(true), 450);
+    return () => clearTimeout(t);
+  }, [showPacksMenu, tourSeen, packsTourSeen, showTour, showPacksTour, setShowPacksTour]);
+
+  const finishPacksTour = () => {
+    setShowPacksTour(false);
+    void useLauncherStore.getState().markPacksTourSeen();
   };
 
   useEffect(() => {
@@ -250,6 +266,7 @@ export default function App() {
       {consoleVisible && <ConsoleOverlay closing={!showConsoleOverlay} />}
       <UpdateModal />
       <OnboardingTour open={showTour} onClose={finishTour} />
+      <OnboardingTour open={showPacksTour} onClose={finishPacksTour} steps={PACKS_TOUR_STEPS} />
     </div>
   );
 }

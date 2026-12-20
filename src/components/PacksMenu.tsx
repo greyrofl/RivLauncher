@@ -9,6 +9,7 @@ import AssetImage from './ui/AssetImage';
 import { getPackRelease } from '../releaseDate';
 import { getPackBanners } from '../packBanners';
 import ExpandableText from './ui/ExpandableText';
+import { CircularProgress } from './ProgressCard';
 
 /** Широкий логотип сборки: широкий вариант, иначе основной. */
 function wideLogo(pack: ServerPack) {
@@ -40,6 +41,8 @@ interface CardProps {
   onHover: () => void;
   onSelect: () => void;
   onToggleHidden: () => void;
+  forceShowEye?: boolean;
+  downloadPercent?: number;
 }
 
 /**
@@ -87,6 +90,8 @@ function PackCard({
   onHover,
   onSelect,
   onToggleHidden,
+  forceShowEye,
+  downloadPercent,
 }: CardProps) {
   const cannotHide = !isHidden && !canHide;
   const playtime = playtimeMinutes || 0;
@@ -120,6 +125,12 @@ function PackCard({
       />
 
       <div className="flex items-center gap-2">
+        {downloadPercent !== undefined && (
+          <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-riv-accent/15 border border-riv-accent/40 text-riv-text text-[10px] font-bold">
+            <CircularProgress percent={downloadPercent} size={14} strokeWidth={3} className="text-riv-accent-text" />
+            <span className="tabular-nums">Скачивание {downloadPercent}%</span>
+          </div>
+        )}
         <ServerStatusTile serverIp={pack.server_ip} status={serverStatus} dimmed={isHidden} />
         {playtime > 0 && (
           <div
@@ -137,6 +148,7 @@ function PackCard({
       </div>
 
       <button
+        data-tour="hide-pack"
         onClick={(e) => {
           e.stopPropagation();
           onToggleHidden();
@@ -151,7 +163,7 @@ function PackCard({
         }
         className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center
                     border transition-all duration-200
-                    opacity-0 group-hover:opacity-100
+                    ${forceShowEye ? 'opacity-100 ring-2 ring-riv-yellow/60' : 'opacity-0 group-hover:opacity-100'}
                     ${cannotHide
                       ? 'bg-black/40 text-white/25 border-white/10 cursor-not-allowed'
                       : isHidden
@@ -180,6 +192,9 @@ export default function PacksMenu({ closing = false }: { closing?: boolean }) {
   const togglePackHidden = useLauncherStore((s) => s.togglePackHidden);
   const hiddenPacks = useLauncherStore((s) => s.settings.hiddenPacks) || [];
   const playtimeByPack = useLauncherStore((s) => s.settings.playtimeByPack) || {};
+  const showPacksTour = useLauncherStore((s) => s.showPacksTour);
+  const packStates = useLauncherStore((s) => s.packStates);
+  const downloadingPackId = useLauncherStore((s) => s.downloadingPackId);
 
   const [hoveredPackId, setHoveredPackId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -275,6 +290,8 @@ export default function PacksMenu({ closing = false }: { closing?: boolean }) {
   }, [packs, hoveredPackId, selectedPackId]);
 
   const previewRelease = previewPack ? getPackRelease(previewPack.download_url) : null;
+  const previewDownloading =
+    !!previewPack && downloadingPackId === previewPack.id && packStates[previewPack.id]?.status === 'downloading';
 
   /*
    * Пинг-статусы серверов для карточек. Проверяем все уникальные server_ip (если они есть),
@@ -423,6 +440,8 @@ export default function PacksMenu({ closing = false }: { closing?: boolean }) {
                     setHoveredPackId(pack.id);
                   }}
                   onToggleHidden={() => togglePackHidden(pack.id)}
+                  forceShowEye={showPacksTour}
+                  downloadPercent={downloadingPackId === pack.id ? packStates[pack.id]?.progress?.percent : undefined}
                 />
               ))
             )}
@@ -459,7 +478,7 @@ export default function PacksMenu({ closing = false }: { closing?: boolean }) {
               </div>
 
               <div className="flex items-center gap-3 mb-4">
-                <span className="px-3 py-1 rounded-full bg-riv-yellow/15 text-riv-accent-text text-xs font-semibold border border-riv-yellow/30">
+                <span className="px-3 py-1 rounded-full bg-riv-yellow/15 text-white text-xs font-semibold border border-riv-yellow/30">
                   v{previewPack.version}
                 </span>
                 <span className="px-3 py-1 rounded-full bg-riv-surface-light/80 text-riv-text-muted text-xs font-semibold border border-riv-border">
@@ -479,7 +498,11 @@ export default function PacksMenu({ closing = false }: { closing?: boolean }) {
               )}
 
               <div className="flex justify-end">
-                {previewRelease ? (
+                {previewDownloading ? (
+                  <div className="px-10 py-3.5 rounded-full bg-riv-surface-light border border-riv-border text-riv-text-muted text-sm font-bold tracking-wider cursor-default">
+                    Скачивание...
+                  </div>
+                ) : previewRelease ? (
                   <div
                     title="Сборка ещё не вышла"
                     className="px-10 py-3.5 rounded-full bg-riv-surface-light border border-riv-border

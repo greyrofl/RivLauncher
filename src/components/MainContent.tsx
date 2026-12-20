@@ -198,7 +198,7 @@ export default function MainContent() {
                 <button
                   onClick={() => setVersionOpen((v) => !v)}
                   data-tour="version"
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-riv-yellow/15 text-riv-accent-text
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-riv-yellow/15 text-white
                              text-xs font-semibold border border-riv-yellow/30 hover:bg-riv-yellow/25 transition-colors cursor-pointer"
                 >
                   v{selectedPack.version}
@@ -225,7 +225,7 @@ export default function MainContent() {
                         }}
                         className={`w-full text-left px-4 py-2.5 text-xs transition-colors cursor-pointer
                                     ${m.id === selectedPack.id
-                                      ? 'bg-riv-yellow/15 text-riv-accent-text font-semibold'
+                                      ? 'bg-riv-yellow/15 text-white font-semibold'
                                       : 'text-riv-text-muted hover:bg-white/5 hover:text-riv-text'}`}
                       >
                         <span className="font-medium">{m.name}</span>
@@ -236,7 +236,7 @@ export default function MainContent() {
                 )}
               </div>
             ) : (
-              <span className="px-3 py-1 rounded-full bg-riv-yellow/15 text-riv-accent-text text-xs font-semibold border border-riv-yellow/30">
+              <span className="px-3 py-1 rounded-full bg-riv-yellow/15 text-white text-xs font-semibold border border-riv-yellow/30">
                 v{selectedPack.version}
               </span>
             )}

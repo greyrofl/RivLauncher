@@ -111,6 +111,8 @@ export default function SettingsModal({ open }: { open: boolean }) {
   const [maxMemory, setMaxMemory] = useState(settings.maxMemory);
   const [showConsole, setShowConsole] = useState(settings.showConsole);
   const [launchArgs, setLaunchArgs] = useState(settings.launchArgs);
+  const [instancesDir, setInstancesDir] = useState(settings.instancesDir || '');
+  const [instancesDirError, setInstancesDirError] = useState<string | null>(null);
   const [resetArmed, setResetArmed] = useState(false);
   const [launcherVersion, setLauncherVersion] = useState('...');
   const [totalMib, setTotalMib] = useState<number | null>(null);
@@ -126,6 +128,9 @@ export default function SettingsModal({ open }: { open: boolean }) {
       setMaxMemory(settings.maxMemory);
       setShowConsole(settings.showConsole);
       setLaunchArgs(settings.launchArgs);
+      setInstancesDir(settings.instancesDir || '');
+      setInstancesDirError(null);
+      void api.getInstancesDir().then(setInstancesDir).catch(() => {});
       setResetArmed(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -135,8 +140,19 @@ export default function SettingsModal({ open }: { open: boolean }) {
 
   const handleSave = () => {
     // Аккуратно мержим: не затираем installedAddons, hiddenPacks и bgMode
-    saveSettings({ ...settings, minMemory, maxMemory, showConsole, launchArgs });
+    saveSettings({ ...settings, minMemory, maxMemory, showConsole, launchArgs, instancesDir: instancesDir.trim() || undefined });
     close();
+  };
+
+  const applyInstancesDir = async () => {
+    setInstancesDirError(null);
+    try {
+      const path = await api.setInstancesDir(instancesDir);
+      setInstancesDir(path);
+      saveSettings({ ...settings, instancesDir: path });
+    } catch (e: any) {
+      setInstancesDirError(e?.message || String(e));
+    }
   };
 
   const openConsole = () => {
@@ -269,6 +285,44 @@ export default function SettingsModal({ open }: { open: boolean }) {
               className="w-full px-3 py-2 rounded-lg bg-riv-surface-light border border-riv-border text-riv-text text-sm outline-none focus:border-riv-accent focus:ring-2 focus:ring-riv-accent/20 transition-all duration-200 font-mono"
             />
           </div>
+        </Section>
+
+        {/* Хранилище сборок */}
+        <Section
+          title="Расположение сборок"
+          icon={
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+            </svg>
+          }
+        >
+          <div>
+            <label className="block text-xs text-riv-text-muted mb-1.5">Путь к папке сборок</label>
+            <input
+              value={instancesDir}
+              onChange={(e) => setInstancesDir(e.target.value)}
+              placeholder="Оставьте пустым для папки лаунчера"
+              className="w-full px-3 py-2 rounded-lg bg-riv-surface-light border border-riv-border text-riv-text text-xs outline-none focus:border-riv-accent font-mono"
+            />
+            {instancesDirError && <p className="mt-1 text-xs text-red-400">{instancesDirError}</p>}
+          </div>
+          <div className="flex gap-2">
+            <button
+              onClick={() => void applyInstancesDir()}
+              className="flex-1 px-3 py-2 rounded-lg bg-riv-accent text-riv-on-accent text-xs font-bold hover:bg-riv-accent-hover transition-colors cursor-pointer"
+            >
+              Переместить сборки
+            </button>
+            <button
+              onClick={() => void api.openPath(instancesDir).catch(() => {})}
+              className="px-3 py-2 rounded-lg bg-riv-surface-light border border-riv-border text-riv-text-muted text-xs font-medium hover:text-riv-text transition-colors cursor-pointer"
+            >
+              Открыть
+            </button>
+          </div>
+          <p className="text-[11px] leading-relaxed text-riv-text-muted/70">
+            При смене пути существующие сборки переезжают автоматически. Путь можно указать полностью или относительно папки лаунчера.
+          </p>
         </Section>
 
         {/* Инструменты */}

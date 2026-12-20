@@ -16,6 +16,8 @@ test('accepts legacy previews and complete posts without a source link', () => {
   expect(news[1]).toMatchObject({ title: 'Новый пост', date: '11.12.2026', body: '# Заголовок\n\nТекст' });
   expect(news[1].url).toBeUndefined();
   expect(news[2].url).toBeUndefined();
+  expect(normalizeNews([{ title: 'Сайт', html: '<p><strong>Текст</strong></p>' }])[0].html)
+    .toBe('<p><strong>Текст</strong></p>');
   expect(normalizeNews(null)).toEqual([]);
 });
 

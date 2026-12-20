@@ -9,7 +9,8 @@ export interface NewsItem {
   url?: string;
   description?: string;
   date?: string;
-  /** Полный текст для окна чтения. Поддерживает разметку из README. */
+  /** HTML-разметка новости с сайта (имеет приоритет над body). */
+  html?: string;
   body?: string;
 }
 
@@ -174,6 +175,12 @@ export interface LauncherSettings {
   firstLaunch?: boolean;
   /** Обучающий тур по лаунчеру уже показывался. */
   tourSeen?: boolean;
+  /** Разовыйtur по скрытию сборок в меню коллекции показан. */
+  packsTourSeen?: boolean;
+  /** Каталог сборок; пусто — стандартный %APPDATA%\.riv_launcher\instances. */
+  instancesDir?: string;
+  /** Стартовое скрытие сборок уже применено. */
+  defaultHiddenApplied?: boolean;
   accessToken?: string;
   clientToken?: string;
   accountId?: string;

@@ -114,6 +114,19 @@ export const api = {
   downloadFile: (params: { url: string; destPath: string }) =>
     invoke<string>('download_file', params),
 
+  toggleDownloadPause: (destPath: string) =>
+    invoke<boolean>('toggle_download_pause', { destPath }),
+
+  cancelDownload: (destPath: string) =>
+    invoke<void>('cancel_download', { destPath }),
+
+  getInstancesDir: () => invoke<string>('get_instances_dir'),
+
+  setInstancesDir: (path: string) =>
+    invoke<string>('set_instances_dir', { path }),
+
+  openPath: (path: string) => invoke<void>('open_path', { path }),
+
   deleteFile: (path: string) => invoke<void>('delete_file', { path }),
 
   deleteInstance: (instanceId: string) =>

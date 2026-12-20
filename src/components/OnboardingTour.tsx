@@ -14,6 +14,14 @@ interface TourStep {
   text: string;
 }
 
+export const PACKS_TOUR_STEPS: TourStep[] = [
+  {
+    key: 'hide-pack',
+    title: 'Скрытие сборок',
+    text: 'Наведите на карточку сборки и нажмите на глаз — так она исчезнет из левого бара. Снова включить её можно здесь же.',
+  },
+];
+
 const STEPS: TourStep[] = [
   {
     key: 'login',
@@ -56,9 +64,10 @@ const TOOLTIP_W = 320;
 interface OnboardingTourProps {
   open: boolean;
   onClose: () => void;
+  steps?: TourStep[];
 }
 
-export default function OnboardingTour({ open, onClose }: OnboardingTourProps) {
+export default function OnboardingTour({ open, onClose, steps: customSteps }: OnboardingTourProps) {
   const [steps, setSteps] = useState<TourStep[] | null>(null);
   const [index, setIndex] = useState(0);
   const [spot, setSpot] = useState<Rect | null>(null);
@@ -82,7 +91,7 @@ export default function OnboardingTour({ open, onClose }: OnboardingTourProps) {
     }
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
-    const available = STEPS.filter((s) => document.querySelector(`[data-tour="${s.key}"]`));
+    const available = (customSteps ?? STEPS).filter((s) => document.querySelector(`[data-tour="${s.key}"]`));
     if (available.length === 0) {
       onClose();
       return;

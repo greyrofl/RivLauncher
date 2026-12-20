@@ -4,6 +4,7 @@ import { useLauncherStore } from '../store';
 
 import appIcon from '../../assets/rivcraft_app_icon_256.png';
 import AssetImage from './ui/AssetImage';
+import { stripSeasonPrefix } from '../packSeason';
 
 /** Четыре квадрата: смещения при hover, чтобы они «расходились». */
 const SQUARES = [
@@ -257,11 +258,11 @@ export default function Sidebar() {
                         : ''
                     }
                   `}
-                  title={item.pack.name}
+                  title={stripSeasonPrefix(item.pack.name)}
                 >
                   <AssetImage
                     src={item.pack.assets.sidebar_icon}
-                    alt={item.pack.name}
+                    alt={stripSeasonPrefix(item.pack.name)}
                     className="w-full h-full object-cover"
                     draggable={false}
                   />

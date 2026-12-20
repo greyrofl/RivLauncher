@@ -11,7 +11,7 @@ export function normalizeNews(value: unknown): NewsItem[] {
     const title = text(entry.title);
     if (!title) continue;
     news.push({ title, url: safeWebUrl(entry.url), description: text(entry.description),
-      date: text(entry.date), body: text(entry.body) });
+      date: text(entry.date), html: text(entry.html), body: text(entry.body) });
   }
   return news;
 }
@@ -52,6 +52,45 @@ export function parseNewsBlocks(body: string): NewsBlock[] {
     }
   }
   return blocks;
+}
+
+const ALLOWED_NEWS_TAGS = new Set([
+  'p', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'b', 'em', 'i',
+  's', 'strike', 'u', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'a',
+  'span', 'div', 'hr',
+]);
+
+/** Оставляем только безопасную разметку новости с сайта. */
+export function sanitizeNewsHtml(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const clean = (parent: Element) => {
+    for (const child of Array.from(parent.children)) {
+      if (!ALLOWED_NEWS_TAGS.has(child.tagName.toLowerCase())) {
+        child.replaceWith(...Array.from(child.childNodes));
+        continue;
+      }
+      for (const attr of Array.from(child.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (!['class', 'href', 'title', 'role', 'tabindex'].includes(name)) {
+          child.removeAttribute(attr.name);
+          continue;
+        }
+        if (name === 'class' && !/^[a-z0-9\s._\-:[\]/]+$/i.test(attr.value)) {
+          child.removeAttribute(attr.name);
+        }
+        if (name === 'href' && !/^https?:\/\//i.test(attr.value)) {
+          child.removeAttribute(attr.name);
+        }
+      }
+      if (child.tagName.toLowerCase() === 'a' && child.hasAttribute('href')) {
+        child.setAttribute('target', '_blank');
+        child.setAttribute('rel', 'noopener noreferrer');
+      }
+      clean(child);
+    }
+  };
+  clean(doc.body);
+  return doc.body.innerHTML;
 }
 
 export type NewsInline =

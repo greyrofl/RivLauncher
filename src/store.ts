@@ -16,6 +16,7 @@ import { api } from './api';
 import { DEFAULT_ACCENT, applyAccent, getAccent } from './accents';
 import { hasDevModeArg, removeDevModeArg } from './devMode';
 import { pickPackBanner } from './packBanners';
+import { compareSeason, seasonVersion } from './packSeason';
 
 /** Публичный конфиг — его грузят все игроки. */
 const CONFIG_URL_DEFAULT = 'https://storage.yandexcloud.net/rivcraft-launcher-files-2026/data.txt';
@@ -56,6 +57,10 @@ interface LauncherStore {
   showPacksMenu: boolean;
   /** Обучающий тур показывается прямо сейчас (в т.ч. повторный запуск из настроек). */
   showTour: boolean;
+  /** Разовый подсказка по скрытию сборок в меню коллекции. */
+  showPacksTour: boolean;
+  /** Пауза активной загрузки сборки. */
+  downloadPaused: boolean;
   bgMode: BackgroundMode;
   accent: AccentId;
   /** URL ассета → готовый asset://src из локального кэша. */
@@ -124,6 +129,9 @@ interface LauncherStore {
   setShowTour: (v: boolean) => void;
   /** Пройти обучение заново (кнопка в настройках). */
   restartTour: () => void;
+  markPacksTourSeen: () => Promise<void>;
+  setShowPacksTour: (v: boolean) => void;
+  setDownloadPaused: (v: boolean) => void;
   setBgMode: (mode: BackgroundMode) => void;
   setAccent: (accent: AccentId, buttonTone?: AccentButtonTone) => void;
   setAssetSources: (sources: Record<string, string>) => void;
@@ -399,27 +407,20 @@ function getFamilyMembers(packs: ServerPack[], pack: ServerPack): ServerPack[] {
 }
 
 /**
- * Стартовый набор скрытых сборок (первый запуск лаунчера).
- *
- * В левом баре оставляем только последнюю сборку каждого сервера — самую свежую
- * по версии (для riv это Underforge, для nova — nova и т.д.). Остальные версии
- * прячем: показать их можно на странице «Все сборки» (иконка из четырёх квадратов).
+ * При первом запуске в левом баре остаётся только самая новая сборка Riv —
+ * та, у которой в имени указана старшая версия сезона (`2.3 RIVCRAFT: ...`).
+ * Остальные сборки видны только в меню «Все сборки».
  */
 function computeDefaultHidden(packs: ServerPack[]): string[] {
-  const lastPerServer = new Map<string, ServerPack>();
-  for (const pack of packs) {
-    const group = getServerGroup(pack.id);
-    const current = lastPerServer.get(group);
-    if (!current || compareVersions(pack.version, current.version) > 0) {
-      lastPerServer.set(group, pack);
-    }
+  const rivPacks = packs.filter((p) => getServerGroup(p.id) === 'riv');
+  const pool = rivPacks.length > 0 ? rivPacks : packs;
+  if (pool.length === 0) return [];
+  let latest = pool[0];
+  for (const pack of pool.slice(1)) {
+    if (compareSeason(seasonVersion(pack), seasonVersion(latest)) > 0) latest = pack;
   }
-  // Видимым остаётся всё семейство последней сборки: у него одна иконка в баре,
-  // и прятать соседнюю версию того же семейства бессмысленно.
-  const visibleFamilies = new Set(
-    [...lastPerServer.values()].map((p) => p.family || p.id),
-  );
-  return packs.filter((p) => !visibleFamilies.has(p.family || p.id)).map((p) => p.id);
+  const visibleFamily = latest.family || latest.id;
+  return packs.filter((p) => (p.family || p.id) !== visibleFamily).map((p) => p.id);
 }
 
 /** Автоподбор памяти: ~50% от общего объёма, кратно 512 МБ, от 2 до 16 ГБ. */
@@ -458,6 +459,8 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
   showConsoleOverlay: false,
   showPacksMenu: false,
   showTour: false,
+  showPacksTour: false,
+  downloadPaused: false,
   bgMode: 'banner',
   accent: DEFAULT_ACCENT,
   assetSources: {},
@@ -496,17 +499,25 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
       packStates: newPackStates,
       ...packSelection(pickInitialPack(config.server_packs, prev.settings.hiddenPacks), get().showPacksMenu),
     });
-    // Первый запуск: слева показываем только «свою» сборку (группа riv)
-    if (get().firstLaunch) {
+    // При первом получении конфига оставляем в левом баре только последнюю
+    // сборку каждого сервера. Флаг хранится в настройках, поэтому сработает
+    // и после обновления лаунчера поверх старой установки.
+    if (!get().settings.defaultHiddenApplied) {
       const hiddenCur: string[] = get().settings.hiddenPacks ?? [];
       if (hiddenCur.length === 0) {
         const next = computeDefaultHidden(config.server_packs);
         if (next.length > 0) {
-          get().saveSettings({ ...get().settings, hiddenPacks: next });
+          get().saveSettings({
+            ...get().settings,
+            hiddenPacks: next,
+            defaultHiddenApplied: true,
+          });
           set({ firstLaunch: false });
           const initial = pickInitialPack(config.server_packs, next);
           if (initial) get().selectPack(initial.id);
         }
+      } else {
+        get().saveSettings({ ...get().settings, defaultHiddenApplied: true });
       }
     }
   },
@@ -927,11 +938,21 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
 
   setShowTour: (v) => set({ showTour: v }),
 
+  markPacksTourSeen: async () => {
+    const state = get();
+    if (state.settings.packsTourSeen) return;
+    await state.saveSettings({ ...state.settings, packsTourSeen: true });
+  },
+
+  setShowPacksTour: (v) => set({ showPacksTour: v }),
+
+  setDownloadPaused: (v) => set({ downloadPaused: v }),
+
   restartTour: () => {
     // Тур снова считается непросмотренным: закроет игрок окно обучения или
     // перезапустит лаунчер — обучение покажется ещё раз.
-    void get().saveSettings({ ...get().settings, tourSeen: false });
-    set({ showTour: true });
+    void get().saveSettings({ ...get().settings, tourSeen: false, packsTourSeen: false });
+    set({ showTour: true, showPacksTour: false });
   },
 
   setBgMode: (mode) => {
@@ -1003,6 +1024,9 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
       installedAddons: current.installedAddons,
       playtimeByPack: current.playtimeByPack,
       tourSeen: current.tourSeen,
+      packsTourSeen: true,
+      defaultHiddenApplied: true,
+      instancesDir: current.instancesDir,
       // Как при первом запуске: в баре остаётся последняя сборка каждого сервера
       hiddenPacks: computeDefaultHidden(get().packs),
       sidebarOrder: [],
@@ -1115,17 +1139,24 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
         launcherOutdated: !!launcherUpdate?.available,
         devMode,
       });
-      // Первый запуск: слева показываем только «свою» сборку (группа riv)
-      if (get().firstLaunch) {
+      // По умолчанию скрыты все сборки, кроме последней в каждой группе.
+      // Флагаем применение, даже если пользователь уже сам настроил видимость.
+      if (!get().settings.defaultHiddenApplied) {
         const hiddenCur: string[] = get().settings.hiddenPacks ?? [];
         if (hiddenCur.length === 0) {
           const next = computeDefaultHidden(config.server_packs);
           if (next.length > 0) {
-            get().saveSettings({ ...get().settings, hiddenPacks: next });
+            get().saveSettings({
+              ...get().settings,
+              hiddenPacks: next,
+              defaultHiddenApplied: true,
+            });
             set({ firstLaunch: false });
             const initial = pickInitialPack(config.server_packs, next);
             if (initial) get().selectPack(initial.id);
           }
+        } else {
+          get().saveSettings({ ...get().settings, defaultHiddenApplied: true });
         }
       }
       for (const pack of config.server_packs) {

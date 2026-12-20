@@ -11,7 +11,7 @@ export default function RivCoinIcon({ className = 'w-5 h-5' }: Props) {
       src={rivCoinIcon}
       alt=""
       draggable={false}
-      className={`object-contain ${className}`}
+      className={`pixel-img object-contain ${className}`}
     />
   );
 }

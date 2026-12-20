@@ -101,6 +101,41 @@ input:focus-visible,
   image-rendering: pixelated;
 }
 
+/* Полный текст новости с сайта: та же типографика, что и на странице */
+.news-content > *:first-child {
+  margin-top: 0;
+}
+.news-content h1,
+.news-content h2,
+.news-content h3,
+.news-content h4 {
+  font-weight: 900;
+  margin: 1.25rem 0 0.5rem;
+  color: #e0e0e0;
+}
+.news-content h1 { font-size: 1.75rem; }
+.news-content h2 { font-size: 1.5rem; }
+.news-content h3 { font-size: 1.25rem; }
+.news-content p { margin: 0 0 0.75rem; }
+.news-content ul,
+.news-content ol { margin: 0.5rem 0 1rem; padding-left: 1.25rem; }
+.news-content li { margin-bottom: 0.35rem; }
+.news-content a { color: rgb(var(--riv-accent-text)); text-decoration: underline; }
+.news-content strong { font-weight: 800; color: #fff; }
+.news-content .news-spoiler {
+  background: #2a2a3a;
+  border-radius: 4px;
+  padding: 0 4px;
+  color: transparent;
+  cursor: pointer;
+  user-select: none;
+}
+.news-content .news-spoiler[data-revealed] {
+  background: transparent;
+  color: inherit;
+  user-select: text;
+}
+
 .drag-region {
   -webkit-app-region: drag;
 }

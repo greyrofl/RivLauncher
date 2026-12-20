@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
-import { parseNewsBlocks, parseNewsInline } from '../news';
+import { parseNewsBlocks, parseNewsInline, sanitizeNewsHtml } from '../news';
 import type { NewsItem } from '../types';
 import Modal from './ui/Modal';
 
@@ -50,7 +51,24 @@ function NewsText({ line, openLink }: { line: string; openLink: (url: string) =>
   });
 }
 
-function NewsBody({ item, openLink }: { item: NewsItem; openLink: (url: string) => void }) {
+function NewsBody({
+  item,
+  openLink,
+  articleRef,
+}: {
+  item: NewsItem;
+  openLink: (url: string) => void;
+  articleRef: RefObject<HTMLElement | null>;
+}) {
+  if (item.html) {
+    return (
+      <div
+        ref={articleRef as RefObject<HTMLDivElement>}
+        className="news-content"
+        dangerouslySetInnerHTML={{ __html: sanitizeNewsHtml(item.html) }}
+      />
+    );
+  }
   if (!item.body) {
     return <p className="whitespace-pre-wrap">{item.description || 'Текст новости пока не добавлен.'}</p>;
   }
@@ -92,7 +110,13 @@ function NewsBody({ item, openLink }: { item: NewsItem; openLink: (url: string) 
 function NewsArticle({ item, onClose }: { item: NewsItem; onClose: () => void }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const articleRef = useRef<HTMLDivElement>(null);
   const [linkError, setLinkError] = useState(false);
+
+  const openLink = (url: string) => {
+    setLinkError(false);
+    void api.openExternal(url).catch(() => setLinkError(true));
+  };
 
   useEffect(() => {
     const previousFocus = document.activeElement;
@@ -102,10 +126,26 @@ function NewsArticle({ item, onClose }: { item: NewsItem; onClose: () => void })
     };
   }, []);
 
-  const openLink = (url: string) => {
-    setLinkError(false);
-    void api.openExternal(url).catch(() => setLinkError(true));
-  };
+  useEffect(() => {
+    const root = articleRef.current;
+    if (!root) return;
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      const spoiler = target.closest<HTMLElement>('.news-spoiler');
+      if (spoiler) {
+        event.preventDefault();
+        spoiler.toggleAttribute('data-revealed');
+        return;
+      }
+      const link = target.closest<HTMLAnchorElement>('a[href^="http"]');
+      if (link) {
+        event.preventDefault();
+        openLink(link.href);
+      }
+    };
+    root.addEventListener('click', onClick);
+    return () => root.removeEventListener('click', onClick);
+  }, [item.html]);
 
   return (
     <section
@@ -144,7 +184,7 @@ function NewsArticle({ item, onClose }: { item: NewsItem; onClose: () => void })
         </button>
       </header>
       <article tabIndex={0} className="min-h-0 overflow-y-auto px-6 py-5 space-y-3 text-sm leading-relaxed text-riv-text break-words select-text">
-        <NewsBody item={item} openLink={openLink} />
+        <NewsBody item={item} openLink={openLink} articleRef={articleRef} />
       </article>
       {(item.url || linkError) && (
         <footer className="flex flex-wrap items-center justify-end gap-3 px-6 py-3 border-t border-riv-border">

@@ -1,6 +1,6 @@
 [package]
 name = "riv-launcher"
-version = "1.0.0"
+version = "1.0.1"
 description = "Riv Launcher - Custom Minecraft Launcher"
 authors = ["Grephteam"]
 license = "GPL-3.0-or-later"
