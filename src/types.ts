@@ -36,6 +36,18 @@ export interface Addon {
   download_url: string;
 }
 
+/** Быстрое дополнение сборки: zip поверх корня minecraft (mods, config и т.д.). */
+export interface PackPatch {
+  id?: string;
+  url: string;
+  /** Меняется — патч применяется заново. */
+  version?: string;
+  /** Необязательная проверка SHA-1 архива. */
+  sha1?: string;
+  /** Файлы/папки относительно minecraft, которые удалить перед распаковкой. */
+  remove?: string[];
+}
+
 export interface ServerPack {
   id: string;
   name: string;
@@ -51,6 +63,8 @@ export interface ServerPack {
   download_url: string;
   assets: PackAssets;
   addons?: Addon[];
+  /** Дополнения, применяемые при запуске игры. */
+  patches?: PackPatch[];
   /**
    * Ключ ассета логотипа сборки в Discord Developer Portal (Rich Presence).
    * По умолчанию лаунчер использует `pack_<id>`.

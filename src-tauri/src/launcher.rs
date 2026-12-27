@@ -59,6 +59,24 @@ pub struct LaunchParams {
     /// Точная версия загрузчика; для Fabric допустим "latest"
     #[serde(default)]
     pub loader_version: Option<String>,
+    /// Быстрые дополнения сборки, применяются поверх папки minecraft.
+    #[serde(default)]
+    pub patches: Vec<PackPatch>,
+}
+
+/// Дополнение сборки: zip, который распаковывается в корень `minecraft`.
+#[derive(Deserialize, Clone, Debug)]
+pub struct PackPatch {
+    #[serde(default)]
+    pub id: String,
+    pub url: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub sha1: Option<String>,
+    /// Файлы, которые нужно удалить перед распаковкой (относительно `minecraft`).
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 /// Тип мод-загрузчика инстанса
@@ -302,7 +320,7 @@ impl LaunchCtx {
 
 /// Имена шагов прогресса. Индексы STEP_* одинаковы для обоих загрузчиков —
 /// меняются только подписи шагов 4 и 5.
-fn step_names(loader: Loader) -> [&'static str; 8] {
+fn step_names(loader: Loader) -> [&'static str; 9] {
     match loader {
         Loader::Forge => [
             "Загрузка Java",
@@ -313,6 +331,7 @@ fn step_names(loader: Loader) -> [&'static str; 8] {
             "Библиотеки Forge",
             "Нативные библиотеки",
             "Ассеты",
+            "Дополнения сборки",
         ],
         Loader::Fabric => [
             "Загрузка Java",
@@ -323,6 +342,7 @@ fn step_names(loader: Loader) -> [&'static str; 8] {
             "Библиотеки Fabric",
             "Нативные библиотеки",
             "Ассеты",
+            "Дополнения сборки",
         ],
     }
 }
@@ -334,6 +354,7 @@ const STEP_FORGE_INSTALLER: usize = 4;
 const STEP_FORGE_LIBS: usize = 5;
 const STEP_NATIVES: usize = 6;
 const STEP_ASSETS: usize = 7;
+const STEP_PATCHES: usize = 8;
 
 struct LaunchInfo {
     main_class: String,
@@ -1177,6 +1198,124 @@ pub fn extract_zip_to(zip_path: &Path, out: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Безопасный путь для удаления файла из `minecraft` перед применением патча.
+fn patch_remove_path(game_dir: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = rel.trim().replace('\\', "/");
+    if rel.is_empty() {
+        return None;
+    }
+    let p = Path::new(&rel);
+    if p.is_absolute() {
+        return None;
+    }
+    if p.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    Some(game_dir.join(p))
+}
+
+/// Скачивает и применяет дополнения сборки поверх корня `minecraft`.
+/// Состояние хранится в `instance_dir/.riv_patches.json`, чтобы не
+/// перекачивать и не распаковывать уже применённое дополнение при каждом запуске.
+async fn apply_pack_patches(
+    ctx: &LaunchCtx,
+    instance_dir: &Path,
+    game_dir: &Path,
+    patches: &[PackPatch],
+    step_idx: usize,
+) -> Result<(), String> {
+    if patches.is_empty() {
+        ctx.mark(step_idx, "done");
+        return Ok(());
+    }
+
+    let state_path = instance_dir.join(".riv_patches.json");
+    let mut applied: HashMap<String, String> = fs::read_to_string(&state_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
+        .unwrap_or_default();
+
+    for (index, patch) in patches.iter().enumerate() {
+        let url = patch.url.trim();
+        if url.is_empty() {
+            return Err("В конфиге у дополнения сборки не указан URL".to_string());
+        }
+        let id = if patch.id.trim().is_empty() {
+            use sha1::{Digest, Sha1};
+            format!("{:x}", Sha1::digest(url.as_bytes()))
+        } else {
+            patch.id.trim().to_string()
+        };
+        let remove_list = patch
+            .remove
+            .iter()
+            .map(|s| s.trim().replace('\\', "/"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let fingerprint = format!(
+            "{}|{}|{}|{}",
+            url,
+            patch.version.clone().unwrap_or_default(),
+            patch.sha1.clone().unwrap_or_default(),
+            remove_list
+        );
+        if applied.get(&id).map(|v| v == &fingerprint).unwrap_or(false) {
+            continue;
+        }
+
+        ctx.mark(step_idx, "active");
+        let cache_dir = launcher_dir().join("cache").join("patches");
+        ensure_dir(&cache_dir);
+        use sha1::{Digest, Sha1};
+        let cache_key = format!(
+            "{:x}",
+            Sha1::digest(format!("{}|{}", id, fingerprint).as_bytes())
+        );
+        let zip_path = cache_dir.join(format!("{}.zip", cache_key));
+        let total = patches.len();
+        let message = if total > 1 {
+            format!("Загрузка дополнения сборки ({}/{})...", index + 1, total)
+        } else {
+            "Загрузка дополнения сборки...".to_string()
+        };
+        let start = 94 + ((index as u32 * 3) / total.max(1) as u32);
+        let end = 94 + (((index as u32 + 1) * 3) / total.max(1) as u32);
+        download_file_progress(
+            ctx,
+            url,
+            &zip_path,
+            &message,
+            start.min(96),
+            end.min(97),
+            patch.sha1.as_deref(),
+        )
+        .await
+        .map_err(|e| format!("Не удалось скачать дополнение сборки «{}»: {}", id, e))?;
+
+        for rel in &patch.remove {
+            if let Some(path) = patch_remove_path(game_dir, rel) {
+                if path.is_dir() {
+                    let _ = fs::remove_dir_all(&path);
+                } else if path.exists() {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+
+        ctx.emit("Применение дополнения сборки...".to_string(), end.min(97), Some(true));
+        extract_zip_to(&zip_path, game_dir)
+            .map_err(|e| format!("Не удалось распаковать дополнение сборки «{}»: {}", id, e))?;
+
+        applied.insert(id, fingerprint);
+        if let Ok(json) = serde_json::to_string_pretty(&applied) {
+            let _ = fs::write(&state_path, json);
+        }
+    }
+
+    ctx.mark(step_idx, "done");
+    Ok(())
+}
+
 async fn extract_natives(
     ctx: &LaunchCtx,
     libs: &[Value],
@@ -1916,6 +2055,7 @@ async fn prepare_forge_launch(
     uuid: &str,
     access_token: &str,
     java: &str,
+    patches: &[PackPatch],
 ) -> Result<LaunchInfo, String> {
     let common = download_common_launch(ctx, mc_json, mc_version).await?;
 
@@ -1940,6 +2080,9 @@ async fn prepare_forge_launch(
 
     let mc_dir = instance_dir.join("minecraft");
     let game_dir = if mc_dir.exists() { mc_dir } else { instance_dir.to_path_buf() };
+
+    // Дополнения сборки применяются после Forge-установщика, поверх minecraft.
+    apply_pack_patches(ctx, instance_dir, &game_dir, patches, STEP_PATCHES).await?;
 
     let main_class = forge_info
         .get("mainClass")
@@ -2052,6 +2195,7 @@ async fn prepare_fabric_launch(
     username: &str,
     uuid: &str,
     access_token: &str,
+    patches: &[PackPatch],
 ) -> Result<LaunchInfo, String> {
     let common = download_common_launch(ctx, mc_json, mc_version).await?;
 
@@ -2069,6 +2213,8 @@ async fn prepare_fabric_launch(
 
     let mc_dir = instance_dir.join("minecraft");
     let game_dir = if mc_dir.exists() { mc_dir } else { instance_dir.to_path_buf() };
+
+    apply_pack_patches(ctx, instance_dir, &game_dir, patches, STEP_PATCHES).await?;
 
     let main_class = fabric_profile
         .get("mainClass")
@@ -2266,6 +2412,7 @@ pub async fn launch_minecraft(app: AppHandle, params: LaunchParams) -> Result<La
                 &uuid,
                 &access_token,
                 &java,
+                &params.patches,
             )
             .await?
         }
@@ -2279,6 +2426,7 @@ pub async fn launch_minecraft(app: AppHandle, params: LaunchParams) -> Result<La
                 &username,
                 &uuid,
                 &access_token,
+                &params.patches,
             )
             .await?
         }
@@ -2435,4 +2583,35 @@ fn spawn_log_tailer(
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     });
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::*;
+
+    #[test]
+    fn parses_pack_patches_from_launch_params() {
+        let params: LaunchParams = serde_json::from_value(serde_json::json!({
+            "instanceId": "riv_underforge",
+            "patches": [
+                { "id": "fix", "url": "https://example.org/fix.zip", "version": "2", "sha1": "abc", "remove": ["mods/old.jar"] },
+                { "url": "https://example.org/other.zip" }
+            ]
+        }))
+        .expect("launch params with patches should parse");
+        assert_eq!(params.patches.len(), 2);
+        assert_eq!(params.patches[0].id, "fix");
+        assert_eq!(params.patches[0].remove, vec!["mods/old.jar"]);
+        assert_eq!(params.patches[1].url, "https://example.org/other.zip");
+    }
+
+    #[test]
+    fn patch_remove_path_stays_inside_minecraft() {
+        let base = Path::new("C:/game");
+        assert_eq!(patch_remove_path(base, "mods\\old.jar"), Some(base.join("mods/old.jar")));
+        assert_eq!(patch_remove_path(base, "config/old.toml"), Some(base.join("config/old.toml")));
+        assert_eq!(patch_remove_path(base, "../outside.txt"), None);
+        assert_eq!(patch_remove_path(base, "C:/Windows/system32/evil.dll"), None);
+        assert_eq!(patch_remove_path(base, ""), None);
+    }
 }

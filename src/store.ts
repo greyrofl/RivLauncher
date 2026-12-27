@@ -18,8 +18,15 @@ import { hasDevModeArg, removeDevModeArg } from './devMode';
 import { pickPackBanner } from './packBanners';
 import { compareSeason, seasonVersion } from './packSeason';
 
-/** Публичный конфиг — его грузят все игроки. */
+/**
+ * Публичный конфиг — его грузят все игроки.
+ */
 const CONFIG_URL_DEFAULT = 'https://storage.yandexcloud.net/rivcraft-launcher-files-2026/data.txt';
+
+/** Добавляет к адресу конфига метку времени для обхода кэша. */
+function withCacheBust(url: string): string {
+  return `${url}${url.includes('?') ? '&' : '?'}_t=${Date.now()}`;
+}
 
 function devConfigToken({ account, settings }: Pick<LauncherStore, 'account' | 'settings'>): string | undefined {
   if (!account || !hasDevModeArg(settings.launchArgs)) return undefined;
@@ -1109,7 +1116,7 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
       if (!isCurrent()) return;
       if (token !== devConfigToken(get())) config = undefined;
       const devMode = config !== undefined;
-      config ??= await api.fetchConfig(CONFIG_URL_DEFAULT + '?_t=' + Date.now());
+      config ??= await api.fetchConfig(withCacheBust(CONFIG_URL_DEFAULT));
       if (!isCurrent()) return;
 
       let launcherUpdate: {
@@ -1121,7 +1128,7 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
       if (
         config.launcher_version &&
         config.launcher_download_url &&
-        config.launcher_version !== currentVersion
+        compareVersions(config.launcher_version, currentVersion) > 0
       ) {
         launcherUpdate = {
           available: true,

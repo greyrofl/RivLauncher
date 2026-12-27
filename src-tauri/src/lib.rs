@@ -52,6 +52,7 @@ pub fn run() {
             commands::upload_skin,
             commands::upload_cape,
             commands::fetch_player_textures,
+            commands::apply_quickskin_skin,
             commands::import_official_skin,
             commands::launch_minecraft,
             commands::ping_server,

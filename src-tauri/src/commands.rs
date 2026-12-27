@@ -375,6 +375,114 @@ pub async fn fetch_player_textures(uuid: String) -> Result<PlayerTextures, Strin
     fetch_textures_from(&url).await
 }
 
+/// Загружает скин игрока с наших серверов в локальную папку и конфиг Quick Skin.
+/// `force = true` — после установки/обновления сборки ставим скин по умолчанию;
+/// `force = false` — при запуске только если активный скин ещё не выбран.
+#[tauri::command]
+pub async fn apply_quickskin_skin(
+    instance_id: String,
+    uuid: String,
+    force: bool,
+) -> Result<bool, String> {
+    let instance_dir = launcher::instances_dir().join(&instance_id);
+    if !instance_dir.exists() {
+        return Err("Сборка не установлена".to_string());
+    }
+    let game_dir = launcher::instance_game_dir(&instance_id);
+
+    let mods_dir = game_dir.join("mods");
+    let has_quickskin = fs::read_dir(&mods_dir)
+        .map(|entries| {
+            entries.flatten().any(|entry| {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                name.ends_with(".jar")
+                    && (name.contains("quickskin")
+                        || name.contains("quick skin")
+                        || name.contains("quick_skin"))
+            })
+        })
+        .unwrap_or(false);
+    if !has_quickskin {
+        return Ok(false);
+    }
+
+    let config_path = game_dir.join("config").join("quickskin-client.json");
+    let existing: serde_json::Map<String, Value> = fs::read_to_string(&config_path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+
+    if !force {
+        let has_active = existing
+            .get("activeSkinHash")
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        if has_active {
+            return Ok(false);
+        }
+    }
+
+    let uuid = uuid.trim();
+    if uuid.is_empty() {
+        return Ok(false);
+    }
+    let profile_url = format!(
+        "{}/sessionserver/session/minecraft/profile/{}",
+        launcher::AUTH_META_SERVER,
+        uuid
+    );
+    let textures = fetch_textures_from(&profile_url).await?;
+    let Some(skin_url) = textures.skin_url else {
+        return Ok(false);
+    };
+    if !(skin_url.starts_with("https://") || skin_url.starts_with("http://")) {
+        return Ok(false);
+    }
+
+    let resp = launcher::http_client()
+        .get(&skin_url)
+        .send()
+        .await
+        .map_err(|e| format!("Не удалось скачать скин с сервера: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Сервер скинов ответил {}", resp.status().as_u16()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    if bytes.is_empty() {
+        return Ok(false);
+    }
+    let hash = {
+        use sha1::{Digest, Sha1};
+        format!("{:x}", Sha1::digest(&bytes))
+    };
+
+    let skins_dir = game_dir.join("quickskin").join("uploads").join("skins");
+    fs::create_dir_all(&skins_dir).map_err(|e| e.to_string())?;
+    fs::write(skins_dir.join("RivCraft.png"), &bytes).map_err(|e| e.to_string())?;
+
+    let mut config = existing;
+    config.insert("activeSkinHash".to_string(), Value::String(hash));
+    if !config.contains_key("activeModelType") {
+        config.insert(
+            "activeModelType".to_string(),
+            Value::String("auto".to_string()),
+        );
+    }
+    // Скин используется как активный по умолчанию, но если мод уже выбрал
+    // пользовательский скин, повторный запуск его не перезапишет (force = false).
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(
+        &config_path,
+        serde_json::to_string_pretty(&Value::Object(config)).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 /// UUID официального (Mojang) аккаунта по нику: одно обращение к одному эндпоинту.
 /// `Ok(None)` — такого ника в официальном лаунчере нет.
 async fn lookup_mojang_id(url: &str) -> Result<Option<String>, String> {

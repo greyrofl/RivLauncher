@@ -4,6 +4,7 @@ import { api } from '../api';
 import { CircularProgress, ProgressHoverCard } from './ProgressCard';
 import Modal from './ui/Modal';
 import { getPackRelease } from '../releaseDate';
+import { normalizePatches } from '../patches';
 import type { InstanceEntry } from '../types';
 
 export default function LaunchButton() {
@@ -228,6 +229,19 @@ export default function LaunchButton() {
     setDownloadPaused(false);
   };
 
+  const applyQuickskinDefaultSkin = async (packId: string, force: boolean) => {
+    const acc = useLauncherStore.getState().account;
+    if (!acc?.id) return;
+    try {
+      await Promise.race([
+        api.applyQuickskinSkin({ instanceId: packId, uuid: acc.id, force }),
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    } catch {
+      // Скин не должен мешать установке или запуску сборки.
+    }
+  };
+
   const launchPack = async () => {
     if (!selectedPack) return;
     if (!account) {
@@ -251,6 +265,7 @@ export default function LaunchButton() {
           mcVersion: selectedPack.mc_version,
           modloader: selectedPack.modloader,
           loaderVersion: selectedPack.modloader_version,
+          patches: normalizePatches(selectedPack.patches),
         });
       } catch (e: any) {
         if (attemptsLeft > 1) {
@@ -336,6 +351,7 @@ export default function LaunchButton() {
       }
       await restoreAddons(label);
       await api.setInstalledVersion(selectedPack.id, selectedPack.version);
+      await applyQuickskinDefaultSkin(selectedPack.id, true);
       setPackState(selectedPack.id, { status: 'installed', launchProgress: undefined, updateAvailable: false, updateStatus: 'none' });
     } finally {
       setDownloadPaused(false);
@@ -354,6 +370,7 @@ export default function LaunchButton() {
     setRunningPackId(selectedPack.id);
     try {
       setPackState(selectedPack.id, { status: 'running', launchProgress: { message: 'Подготовка...', indeterminate: true } });
+      await applyQuickskinDefaultSkin(selectedPack.id, false);
       await launchPack();
       useLauncherStore.setState({ sessionStart: Date.now() });
       setPackState(selectedPack.id, { launchProgress: undefined });
@@ -385,6 +402,7 @@ export default function LaunchButton() {
           await installPack();
           await restoreAddons('Установка сборки');
           await api.setInstalledVersion(selectedPack.id, selectedPack.version);
+          await applyQuickskinDefaultSkin(selectedPack.id, true);
           setPackState(selectedPack.id, { status: 'installed', updateAvailable: false, updateStatus: 'none' });
           setDownloadingPackId(null);
         } catch (e: any) {
@@ -423,6 +441,7 @@ export default function LaunchButton() {
       await installPack();
       await restoreAddons('Переустановка');
       await api.setInstalledVersion(selectedPack.id, selectedPack.version);
+      await applyQuickskinDefaultSkin(selectedPack.id, true);
       setPackState(selectedPack.id, { status: 'installed', updateAvailable: false, updateStatus: 'none' });
       setDownloadingPackId(null);
     } catch (e: any) {

@@ -6,6 +6,7 @@ import type {
   AddonMod,
   LauncherConfig,
   LauncherSettings,
+  PackPatch,
 } from './types';
 import type { ProgressStep } from './types';
 
@@ -77,6 +78,8 @@ export interface LaunchParams {
   modloader?: string;
   /** Точная версия загрузчика; для Fabric допустим "latest" */
   loaderVersion?: string;
+  /** Дополнения сборки (распаковываются в minecraft при запуске). */
+  patches?: PackPatch[];
 }
 
 // Не даём более ранней записи настроек вернуть --git после его удаления.
@@ -201,6 +204,10 @@ export const api = {
 
   fetchPlayerTextures: (uuid: string) =>
     invoke<PlayerTextures>('fetch_player_textures', { uuid }),
+
+  /** Загружает скин игрока с наших серверов в локальный конфиг Quick Skin. */
+  applyQuickskinSkin: (params: { instanceId: string; uuid: string; force: boolean }) =>
+    invoke<boolean>('apply_quickskin_skin', params),
 
   // Копирование скина с официального (лицензионного) аккаунта по нику.
   // Возвращает модель скина: "classic" | "slim".
