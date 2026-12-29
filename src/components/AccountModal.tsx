@@ -7,7 +7,7 @@ import SkinPreview from './SkinPreview';
 import RivCoinIcon from './RivCoinIcon';
 import Modal from './ui/Modal';
 import ExpandableText from './ui/ExpandableText';
-import { formatPlaytime } from '../format';
+import { combinedPlaytimeMinutes, formatPlaytime } from '../format';
 
 /** Дата первого входа. Если null — не известно пока. */
 function formatDate(iso: string | null) {
@@ -80,6 +80,8 @@ export default function AccountModal({ open }: { open: boolean }) {
   // Статистика не защищена secret-эндпоинтом, дергаем её только при открытии.
   // Статус берется из стора: Drasl API отвечает в любом случае.
   const accountStats = useLauncherStore((s) => s.accountStats);
+  const playtimeByPack = useLauncherStore((s) => s.settings.playtimeByPack);
+  const totalPlaytime = combinedPlaytimeMinutes(accountStats.playtimeMinutes, playtimeByPack);
   const rivCoins = useLauncherStore((s) => s.rivCoins);
   const fetchAccountStats = useLauncherStore((s) => s.fetchAccountStats);
   const profileEditUrl = useLauncherStore((s) => s.config?.profile_edit_url);
@@ -198,8 +200,8 @@ export default function AccountModal({ open }: { open: boolean }) {
                       <div className="text-sm font-semibold text-riv-text truncate">{formatDate(accountStats.firstJoin)}</div>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-[11px] text-riv-text-muted">Наиграно в лаунчере</div>
-                      <div className="text-sm font-semibold text-riv-text truncate">{formatPlaytime(accountStats.playtimeMinutes)}</div>
+                      <div className="text-[11px] text-riv-text-muted">Время игры</div>
+                      <div className="text-sm font-semibold text-riv-text truncate">{formatPlaytime(totalPlaytime)}</div>
                     </div>
                   </div>
                 </div>

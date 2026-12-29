@@ -36,6 +36,7 @@ function devConfigToken({ account, settings }: Pick<LauncherStore, 'account' | '
 /** Статистика профиля с сервера. */
 export interface AccountStats {
   firstJoin: string | null;
+  /** Время игры с сервера в минутах (из ответа play-time в часах). */
   playtimeMinutes: number | null;
   description: string | null;
   /** Голоса игрока в текущем сезоне (поле из /drasl/api/v2/user). */
@@ -50,6 +51,8 @@ interface LauncherStore {
   packStates: Record<string, PackState>;
   downloadingPackId: string | null;
   runningPackId: string | null;
+  /** Момент фактического старта процесса Minecraft (мс); null, пока игра не запущена. */
+  gameStartedAt: number | null;
   loading: boolean;
   error: string | null;
   settings: LauncherSettings;
@@ -98,6 +101,7 @@ interface LauncherStore {
   setLaunchProgress: (id: string, launchProgress: LaunchProgress) => void;
   setDownloadingPackId: (id: string | null) => void;
   setRunningPackId: (id: string | null) => void;
+  setGameStartedAt: (timestamp: number | null) => void;
   fetchConfig: () => Promise<void>;
   getSelectedPack: () => ServerPack | null;
   getVisiblePacks: () => ServerPack[];
@@ -330,6 +334,20 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /**
+ * Временный сбой авторизации (сеть, таймаут, перегрузка сервера), а не отказ
+ * токена. Нужен, чтобы не разлогинивать игрока при недоступном сервере.
+ */
+export function isTransientAuthError(message: string): boolean {
+  return (
+    message.includes('Не удалось подключиться') ||
+    message.includes('сервер не ответил вовремя') ||
+    message.includes('Ошибка сервера авторизации') ||
+    /\b(?:408|429|5\d\d)\b/.test(message) ||
+    /timed?\s?out|timeout/i.test(message)
+  );
+}
+
+/**
  * Статус обновления сборки.
  *  - 'none'         — версия совпадает или не установлена
  *  - 'patch'        — новый патч (опционально, можно зайти без обновы)
@@ -452,6 +470,7 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
   packStates: {},
   downloadingPackId: null,
   runningPackId: null,
+  gameStartedAt: null,
   loading: false,
   error: null,
   settings: { ...DEFAULT_SETTINGS },
@@ -597,7 +616,10 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
     })),
 
   setDownloadingPackId: (id) => set({ downloadingPackId: id }),
-  setRunningPackId: (id) => set({ runningPackId: id }),
+  // Смена запускаемой сборки сбрасывает отметку старта: она ставится только
+  // по событию minecraft-started от Rust, а не в момент нажатия «Играть».
+  setRunningPackId: (id) => set({ runningPackId: id, gameStartedAt: null }),
+  setGameStartedAt: (timestamp) => set({ gameStartedAt: timestamp }),
 
   getSelectedPack: () => {
     const state = get();
@@ -703,39 +725,46 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
       // Отдельный вход в Drasl API: minecraft-токен для него не годится.
       // Ответ уже содержит user, поэтому первый вход известен сразу.
       // Ошибка не критична — коины и запуск работают и без этого токена.
-      try {
-        const res = (await api.draslLogin(username, password)) as {
-          apiToken?: unknown;
-          user?: unknown;
-        };
-        if (typeof res.apiToken === 'string' && res.apiToken) {
-          const draslApiToken = res.apiToken;
-          const user = res.user as Record<string, unknown> | undefined;
-          const players = user?.players;
-          const firstPlayer = Array.isArray(players) && players.length > 0
-            ? (players[0] as Record<string, unknown>)
-            : undefined;
-          const mcUuid = typeof firstPlayer?.uuid === 'string' ? firstPlayer.uuid : undefined;
-          const loginBalance = parseBalanceFromProfile(res.user);
-          set({
-            accountStats: {
-              ...get().accountStats,
-              firstJoin: parseFirstJoin(res.user),
-              description: parseDescription(res.user),
-              votesInSeason: parseVotesInSeason(res.user),
-            },
-            ...(loginBalance !== null ? { rivCoins: loginBalance } : {}),
-          });
-          await get().saveSettings({
-            ...get().settings,
-            draslApiToken,
-            ...(mcUuid ? { minecraftUuid: mcUuid } : {}),
-          });
+      // Выполняем в фоне: вход в аккаунт не должен ждать второй запрос
+      // с тем же паролем (на сервере это повторная проверка хеша пароля).
+      void (async () => {
+        try {
+          const res = (await api.draslLogin(username, password)) as {
+            apiToken?: unknown;
+            user?: unknown;
+          };
+          // Пока шёл запрос, пользователь мог выйти из аккаунта.
+          if (get().account?.accessToken !== account.accessToken) return;
+          if (typeof res.apiToken === 'string' && res.apiToken) {
+            const draslApiToken = res.apiToken;
+            const user = res.user as Record<string, unknown> | undefined;
+            const players = user?.players;
+            const firstPlayer = Array.isArray(players) && players.length > 0
+              ? (players[0] as Record<string, unknown>)
+              : undefined;
+            const mcUuid = typeof firstPlayer?.uuid === 'string' ? firstPlayer.uuid : undefined;
+            const loginBalance = parseBalanceFromProfile(res.user);
+            set({
+              accountStats: {
+                ...get().accountStats,
+                firstJoin: parseFirstJoin(res.user),
+                description: parseDescription(res.user),
+                votesInSeason: parseVotesInSeason(res.user),
+              },
+              ...(loginBalance !== null ? { rivCoins: loginBalance } : {}),
+            });
+            await get().saveSettings({
+              ...get().settings,
+              draslApiToken,
+              ...(mcUuid ? { minecraftUuid: mcUuid } : {}),
+            });
+          }
+        } catch {
+          // Токен Drasl не критичен: коины и запуск работают и без него.
         }
-      } catch {
-        // Токен Drasl не критичен: коины и запуск работают и без него.
-      }
-      void get().fetchAccountStats();
+        if (get().account?.accessToken !== account.accessToken) return;
+        void get().fetchAccountStats();
+      })();
       return true;
     } catch (e: any) {
       set({ authError: e?.message || String(e), loggingIn: false });
@@ -773,7 +802,12 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
       set({ account: refreshed });
       await get().saveSettings({ ...get().settings });
       void get().fetchAccountStats();
-    } catch {
+    } catch (e: any) {
+      const message = e?.message || String(e);
+      // При временном сбое сети или сервера (таймаут, обрыв, 5xx) не
+      // разлогиниваем игрока: токен мог остаться валидным, а сессия
+      // пропадёт из-за перегрузки сервера в пиковый день.
+      if (isTransientAuthError(message)) return;
       await get().logout();
     }
   },
@@ -825,7 +859,7 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
     if (!token || !uuid) return;
     try {
       const raw = await api.fetchPlayTime({ apiToken: token, uuid });
-      // Ответ может быть числом (часы) или объектом с полем playTime
+      // Сервер отдаёт время игры в часах: число или объект с playTime.
       let hours: number | null = null;
       if (typeof raw === 'number' && Number.isFinite(raw)) {
         hours = raw;
@@ -971,7 +1005,11 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
     void get().saveSettings({ ...get().settings, accentColor: accent, accentButtonTone: buttonTone });
   },
 
-  setAssetSources: (sources) => set({ assetSources: sources, assetCacheReady: true }),
+  setAssetSources: (sources) =>
+    set((prev) => ({
+      assetSources: { ...prev.assetSources, ...sources },
+      assetCacheReady: true,
+    })),
 
   setAssetSource: (url, src) =>
     set((prev) => ({ assetSources: { ...prev.assetSources, [url]: src } })),

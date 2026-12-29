@@ -8,7 +8,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -803,14 +803,25 @@ pub fn ensure_dir(dir: &Path) {
 }
 
 pub fn http_client() -> reqwest::Client {
-    http_client_builder()
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+    // Один общий клиент на процесс: переиспользует соединения (TLS/HTTP2)
+    // между библиотеками, ассетами и Java-файлами вместо handshake на каждый файл.
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            http_client_builder()
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone()
 }
 
 pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
     let mut builder = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        // Не даём TCP-соединению висеть бесконечно (например, на недоступном
+        // прокси или перегруженном сервере). Это только установка соединения,
+        // скачивание файлов может идти сколько угодно долго.
+        .connect_timeout(std::time::Duration::from_secs(10));
 
     if let Some(proxy) = system_http_proxy() {
         builder = builder.proxy(proxy);
@@ -1463,14 +1474,25 @@ async fn download_assets(
 ) -> Result<(), String> {
     ctx.mark(step_idx, "active");
     ctx.emit("Загрузка ассетов...".to_string(), start_pct, Some(true));
-    let idx = fetch_json(asset_index_url).await?;
     let idx_dest = asset_indexes_dir().join(format!("{}.json", asset_index_id));
     if let Some(parent) = idx_dest.parent() {
         ensure_dir(parent);
     }
-    if let Ok(bytes) = serde_json::to_vec_pretty(&idx) {
-        let _ = fs::write(&idx_dest, bytes);
-    }
+    // Индекс ассетов неизменяем для версии — читаем локальную копию,
+    // а к Mojang обращаемся только если её ещё нет.
+    let idx: Value = match fs::read_to_string(&idx_dest)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    {
+        Some(cached) => cached,
+        None => {
+            let fetched = fetch_json(asset_index_url).await?;
+            if let Ok(bytes) = serde_json::to_vec_pretty(&fetched) {
+                let _ = fs::write(&idx_dest, bytes);
+            }
+            fetched
+        }
+    };
 
     let objects = idx
         .get("objects")
@@ -1482,35 +1504,53 @@ async fn download_assets(
         })
         .unwrap_or_default();
     let total = objects.len();
-    let batch_size = 10usize;
-    let mut done = 0usize;
 
-    for chunk in objects.chunks(batch_size) {
-        let mut futures = Vec::new();
-        for (_key, obj) in chunk {
-            let hash = obj
-                .get("hash")
-                .and_then(|h| h.as_str())
-                .unwrap_or_default()
-                .to_string();
-            if hash.len() < 2 {
-                continue;
-            }
-            let sub = &hash[..2];
-            let dest = asset_objects_dir().join(sub).join(&hash);
-            if dest.exists() {
-                continue;
-            }
-            let url = format!("{}{}/{}", RESOURCES, sub, hash);
-            futures.push(async move {
-                let _ = download_file(ctx, &url, &dest, Some(&hash)).await;
-            });
+    let mut pending: Vec<(String, PathBuf, String)> = Vec::new();
+    for (_key, obj) in objects {
+        let hash = obj
+            .get("hash")
+            .and_then(|h| h.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if hash.len() < 2 {
+            continue;
         }
-        join_all(futures).await;
-        done += chunk.len();
-        let frac = done as f64 / total as f64;
+        let sub = &hash[..2];
+        let dest = asset_objects_dir().join(sub).join(&hash);
+        if dest.exists() {
+            continue;
+        }
+        let url = format!("{}{}/{}", RESOURCES, sub, hash);
+        pending.push((url, dest, hash));
+    }
+
+    let mut done = total.saturating_sub(pending.len());
+    let mut since_emit = 0usize;
+    let emit_progress = |done: usize| {
+        let frac = if total > 0 {
+            done as f64 / total as f64
+        } else {
+            1.0
+        };
         ctx.set_step_percent(step_idx, (frac * 100.0) as u32);
         ctx.emit_phase(start_pct, end_pct, frac, format!("Ассеты: {}/{}", done, total));
+    };
+    let mut stream = futures_util::stream::iter(pending.into_iter().map(
+        |(url, dest, hash)| async move {
+            let _ = download_file(ctx, &url, &dest, Some(&hash)).await;
+        },
+    ))
+    .buffer_unordered(16);
+    while stream.next().await.is_some() {
+        done += 1;
+        since_emit += 1;
+        if since_emit >= 10 || done >= total {
+            since_emit = 0;
+            emit_progress(done);
+        }
+    }
+    if total > 0 && since_emit > 0 {
+        emit_progress(done);
     }
     ctx.mark(step_idx, "done");
     Ok(())
@@ -1863,31 +1903,73 @@ async fn finish_common_launch(
     Ok((natives_dir, asset_index_id))
 }
 
+/// Проверяет, что Forge-инсталлятор уже сгенерировал свои client/universal jar.
+fn forge_generated_jars_ready(mc_version: &str, forge_version: &str) -> bool {
+    let base = format!("forge-{}-{}", mc_version, forge_version);
+    let dir = libraries_dir()
+        .join("net")
+        .join("minecraftforge")
+        .join("forge")
+        .join(format!("{}-{}", mc_version, forge_version));
+    dir.join(format!("{}-client.jar", base)).exists()
+        && dir.join(format!("{}-universal.jar", base)).exists()
+}
+
 /// Ищет profile JSON, установленный Forge-инсталлером в cache/versions/.
+/// Установщик кладёт файл `1.20.1-forge-47.4.23.json`, а не `1.20.1-47.4.23.json`,
+/// поэтому проверяем оба варианта имени и запасной вариант — любой JSON в папке.
 fn find_installed_forge_profile(mc_version: &str, forge_version: &str) -> Option<Value> {
+    find_installed_forge_profile_in(&versions_dir(), mc_version, forge_version)
+}
+
+fn find_installed_forge_profile_in(
+    versions_root: &Path,
+    mc_version: &str,
+    forge_version: &str,
+) -> Option<Value> {
     let wanted = format!("{}-{}", mc_version, forge_version);
-    let dirs = fs::read_dir(versions_dir()).ok()?;
-    dirs.flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            n == wanted
-                || n == forge_version
-                || n == format!("{}-forge-{}", mc_version, forge_version)
-                || (n.starts_with(mc_version) && n.contains(forge_version))
-        })
-        .and_then(|dir| {
-            // инсталлер пишет либо version.json, либо стандартный <id>.json
-            let candidates = [
-                dir.join("version.json"),
-                dir.join(format!("{}.json", wanted)),
-                dir.join(format!("{}.json", forge_version)),
-            ];
-            candidates.iter().find_map(|json| {
-                let content = fs::read_to_string(json).ok()?;
-                serde_json::from_str(&content).ok()
-            })
-        })
+    let profile_name = format!("{}-forge-{}", mc_version, forge_version);
+    let dirs = fs::read_dir(versions_root).ok()?;
+    for entry in dirs.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let n = entry.file_name().to_string_lossy().to_string();
+        if !(n == wanted
+            || n == profile_name
+            || n == forge_version
+            || (n.starts_with(mc_version) && n.contains(forge_version)))
+        {
+            continue;
+        }
+        let candidates = [
+            dir.join("version.json"),
+            dir.join(format!("{}.json", profile_name)),
+            dir.join(format!("{}.json", wanted)),
+            dir.join(format!("{}.json", n)),
+            dir.join(format!("{}.json", forge_version)),
+        ];
+        if let Some(profile) = candidates.iter().find_map(|json| {
+            let content = fs::read_to_string(json).ok()?;
+            serde_json::from_str::<Value>(&content).ok()
+        }) {
+            return Some(profile);
+        }
+        if let Ok(files) = fs::read_dir(&dir) {
+            for file in files.flatten() {
+                if file.path().extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                if let Ok(content) = fs::read_to_string(file.path()) {
+                    if let Ok(profile) = serde_json::from_str::<Value>(&content) {
+                        return Some(profile);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Дополнительные jar-ы (client/srg/extra/universal) из libraries профиля Forge.
@@ -2059,7 +2141,17 @@ async fn prepare_forge_launch(
 ) -> Result<LaunchInfo, String> {
     let common = download_common_launch(ctx, mc_json, mc_version).await?;
 
-    run_forge_installer(ctx, mc_version, forge_version, java, STEP_FORGE_INSTALLER, 35, 50).await?;
+    // Инсталлятор Forge запускается только если профиль ещё не установлен
+    // (или не хватает сгенерированных им client/universal jar). Повторный
+    // запуск java-инсталлятора на каждом старте — это десятки секунд.
+    let forge_installed = find_installed_forge_profile(mc_version, forge_version).is_some()
+        && forge_generated_jars_ready(mc_version, forge_version);
+    if forge_installed {
+        ctx.mark(STEP_FORGE_INSTALLER, "done");
+        ctx.emit("Forge уже установлен".to_string(), 50, None);
+    } else {
+        run_forge_installer(ctx, mc_version, forge_version, java, STEP_FORGE_INSTALLER, 35, 50).await?;
+    }
 
     // Приоритет — профиль, установленный инсталлером (полные libraries с
     // classifier'ами); фолбэк — version.json изнутри инсталлера.
@@ -2613,5 +2705,24 @@ mod patch_tests {
         assert_eq!(patch_remove_path(base, "../outside.txt"), None);
         assert_eq!(patch_remove_path(base, "C:/Windows/system32/evil.dll"), None);
         assert_eq!(patch_remove_path(base, ""), None);
+    }
+
+    #[test]
+    fn finds_installed_forge_profile_named_mc_forge_version() {
+        let root = std::env::temp_dir().join(format!(
+            "riv-forge-profile-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("1.20.1-forge-47.4.23");
+        fs::create_dir_all(&dir).unwrap();
+        let json = dir.join("1.20.1-forge-47.4.23.json");
+        fs::write(&json, r#"{"id":"1.20.1-forge-47.4.23","libraries":[]}"#).unwrap();
+
+        let profile = find_installed_forge_profile_in(&root, "1.20.1", "47.4.23")
+            .expect("forge profile should be found by 1.20.1-forge-<ver>.json");
+        assert_eq!(profile["id"], "1.20.1-forge-47.4.23");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

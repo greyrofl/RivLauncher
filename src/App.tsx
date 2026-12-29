@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useLauncherStore } from './store';
-import { collectAssetUrls } from './assets';
+import { assetUrl, collectAssetUrls } from './assets';
+import { getPackBanners } from './packBanners';
 import { api } from './api';
 import useDiscordRpc from './useDiscordRpc';
 import Sidebar from './components/Sidebar';
@@ -120,16 +121,51 @@ export default function App() {
       else unlisten = fn;
     });
 
-    void api.prefetchAssets(collectAssetUrls(config))
+    // Сначала ждём только критичные картинки (логотип и баннер выбранной
+    // сборки, иконки сайдбара), чтобы не держать весь лаунчер на загрузке
+    // 70+ МБ баннеров всех сборок. Остальное догружается в фоне.
+    const allUrls = collectAssetUrls(config);
+    const storeState = useLauncherStore.getState();
+    const selected = storeState.getSelectedPack();
+    const critical = new Set<string>();
+    if (selected) {
+      const banner = storeState.selectedPackBanner ?? getPackBanners(selected.assets)[0];
+      for (const value of [selected.assets.main_logo, selected.assets.wide_logo, banner]) {
+        const url = assetUrl(value);
+        if (url) critical.add(url);
+      }
+    }
+    for (const pack of config.server_packs) {
+      const url = assetUrl(pack.assets.sidebar_icon);
+      if (url) critical.add(url);
+    }
+    const criticalUrls = allUrls.filter((url) => critical.has(url));
+    const restUrls = allUrls.filter((url) => !critical.has(url));
+    const toSources = (paths: Record<string, string>) => {
+      const sources: Record<string, string> = {};
+      for (const [url, path] of Object.entries(paths)) sources[url] = convertFileSrc(path);
+      return sources;
+    };
+    const loadRemaining = () => {
+      if (disposed || restUrls.length === 0) return;
+      void api.prefetchAssets(restUrls)
+        .then((paths) => {
+          if (!disposed) useLauncherStore.getState().setAssetSources(toSources(paths));
+        })
+        .catch(() => {});
+    };
+
+    void api.prefetchAssets(criticalUrls)
       .then((paths) => {
         if (disposed) return;
-        const sources: Record<string, string> = {};
-        for (const [url, path] of Object.entries(paths)) sources[url] = convertFileSrc(path);
-        useLauncherStore.getState().setAssetSources(sources);
+        useLauncherStore.getState().setAssetSources(toSources(paths));
+        loadRemaining();
       })
       .catch(() => {
         // Кэш недоступен — показываем удалённые URL как раньше.
-        if (!disposed) useLauncherStore.getState().setAssetCacheReady(true);
+        if (disposed) return;
+        useLauncherStore.getState().setAssetCacheReady(true);
+        loadRemaining();
       });
 
     return () => {
@@ -199,6 +235,7 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     api.onMinecraftStarted(() => {
       const state = useLauncherStore.getState();
+      state.setGameStartedAt(Date.now());
       if (state.settings.showConsole) {
         state.setShowConsoleOverlay(true);
       }

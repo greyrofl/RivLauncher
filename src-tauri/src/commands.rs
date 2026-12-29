@@ -197,6 +197,22 @@ struct TexturesPayload {
     textures: TexturesMap,
 }
 
+/// Таймаут запросов авторизации и аккаунта. Раньше ограничения не было:
+/// при перегрузке сервера запрос мог висеть бесконечно, а кнопка «Вход...»
+/// оставалась заблокированной.
+const AUTH_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Ошибка сетевого запроса к серверу авторизации. Таймаут формулируем
+/// по-своему, чтобы игрок понимал, что произошло, и чтобы фронтенд мог
+/// отличить временный сбой от отклонённого токена.
+fn auth_network_error(context: &str, e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        format!("{context}: сервер не ответил вовремя. Попробуйте ещё раз.")
+    } else {
+        format!("{context}: {e}")
+    }
+}
+
 async fn auth_error_message(resp: reqwest::Response) -> String {
     if let Ok(json) = resp.json::<Value>().await {
         if let Some(msg) = json.get("errorMessage").and_then(|m| m.as_str()) {
@@ -225,10 +241,11 @@ pub async fn authenticate(
     });
     let resp = launcher::http_client()
         .post(&url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к серверу авторизации: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось подключиться к серверу авторизации", e))?;
     if !resp.status().is_success() {
         return Err(auth_error_message(resp).await);
     }
@@ -249,10 +266,11 @@ pub async fn refresh_account(
     });
     let resp = launcher::http_client()
         .post(&url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к серверу авторизации: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось подключиться к серверу авторизации", e))?;
     if !resp.status().is_success() {
         return Err(auth_error_message(resp).await);
     }
@@ -284,11 +302,12 @@ async fn upload_texture(
     }
     let resp = launcher::http_client()
         .put(&url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .header("Authorization", format!("Bearer {}", access_token))
         .multipart(form)
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к серверу: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось подключиться к серверу", e))?;
     if !resp.status().is_success() {
         return Err(auth_error_message(resp).await);
     }
@@ -322,9 +341,10 @@ async fn fetch_textures_from(profile_url: &str) -> Result<PlayerTextures, String
     let url = format!("{}?unsigned=false", profile_url);
     let resp = launcher::http_client()
         .get(&url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к серверу скинов: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось подключиться к серверу скинов", e))?;
     if !resp.status().is_success() {
         return Err(auth_error_message(resp).await);
     }
@@ -443,9 +463,10 @@ pub async fn apply_quickskin_skin(
 
     let resp = launcher::http_client()
         .get(&skin_url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("Не удалось скачать скин с сервера: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось скачать скин с сервера", e))?;
     if !resp.status().is_success() {
         return Err(format!("Сервер скинов ответил {}", resp.status().as_u16()));
     }
@@ -488,9 +509,10 @@ pub async fn apply_quickskin_skin(
 async fn lookup_mojang_id(url: &str) -> Result<Option<String>, String> {
     let resp = launcher::http_client()
         .get(url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к Mojang: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось подключиться к Mojang", e))?;
     let status = resp.status().as_u16();
     if status == 204 || status == 404 {
         return Ok(None);
@@ -564,9 +586,10 @@ pub async fn import_official_skin(
         .ok_or_else(|| format!("У аккаунта {} нет скина", nickname))?;
     let bytes = launcher::http_client()
         .get(&skin_url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("Не удалось скачать скин: {}", e))?
+        .map_err(|e| auth_network_error("Не удалось скачать скин", e))?
         .bytes()
         .await
         .map_err(|e| format!("Не удалось прочитать скин: {}", e))?
@@ -641,7 +664,9 @@ pub async fn fetch_riv_coins(uuid: String, api_token: Option<String>) -> Result<
             "{}/api/v2/users/{}/balance",
             launcher::DRASL_API_SERVER, candidate
         );
-        let mut req = launcher::http_client().get(&url);
+        let mut req = launcher::http_client()
+            .get(&url)
+            .timeout(AUTH_REQUEST_TIMEOUT);
         if let Some(ref token) = api_token {
             if !token.trim().is_empty() {
                 req = req.header("Authorization", format!("Bearer {}", token.trim()));
@@ -650,7 +675,7 @@ pub async fn fetch_riv_coins(uuid: String, api_token: Option<String>) -> Result<
         let resp = req
             .send()
             .await
-            .map_err(|e| format!("Не удалось подключиться к серверу баланса: {}", e))?;
+            .map_err(|e| auth_network_error("Не удалось подключиться к серверу баланса", e))?;
 
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
@@ -687,10 +712,11 @@ pub async fn drasl_login(username: String, password: String) -> Result<Value, St
     let body = serde_json::json!({ "username": username, "password": password });
     let resp = launcher::http_client()
         .post(&url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к серверу Drasl: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось подключиться к серверу Drasl", e))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -710,10 +736,11 @@ pub async fn fetch_account_stats(api_token: String) -> Result<Value, String> {
     let url = format!("{}/api/v2/user", launcher::DRASL_API_SERVER);
     let resp = launcher::http_client()
         .get(&url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к серверу Drasl: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось подключиться к серверу Drasl", e))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -736,10 +763,11 @@ pub async fn fetch_play_time(api_token: String, uuid: String) -> Result<Value, S
     let url = format!("{}/api/v2/users/{}/play-time", launcher::DRASL_API_SERVER, uuid);
     let resp = launcher::http_client()
         .get(&url)
+        .timeout(AUTH_REQUEST_TIMEOUT)
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("Не удалось подключиться к серверу: {}", e))?;
+        .map_err(|e| auth_network_error("Не удалось подключиться к серверу", e))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if status.as_u16() == 404 {
@@ -1116,7 +1144,12 @@ fn asset_cache_meta_path(dest: &Path) -> PathBuf {
 }
 
 async fn download_asset(client: &reqwest::Client, url: &str, dest: &Path) -> Result<(), String> {
-    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let resp = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(45))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
@@ -1144,7 +1177,14 @@ async fn download_asset(client: &reqwest::Client, url: &str, dest: &Path) -> Res
 
 /// Фоновая проверка: админ мог залить новый логотип по той же ссылке.
 async fn revalidate_asset(app: AppHandle, client: reqwest::Client, url: String, dest: PathBuf) {
-    let Ok(resp) = client.head(&url).send().await else { return };
+    let Ok(resp) = client
+        .head(&url)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+    else {
+        return;
+    };
     if !resp.status().is_success() {
         return; // CDN не отвечает на HEAD — считаем кэш годным
     }
@@ -1799,6 +1839,7 @@ pub fn set_discord_presence(
     start_timestamp: Option<u64>,
     large_image: Option<String>,
     large_text: Option<String>,
+    buttons: Option<Vec<crate::discord_rpc::ActivityButton>>,
 ) {
     let start = start_timestamp.map(|ms| ms / 1000);
     crate::discord_rpc::set_activity(crate::discord_rpc::Activity {
@@ -1807,6 +1848,7 @@ pub fn set_discord_presence(
         start,
         large_image,
         large_text,
+        buttons,
     });
 }
 

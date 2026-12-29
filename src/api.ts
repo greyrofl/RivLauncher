@@ -126,7 +126,7 @@ export const api = {
   getInstancesDir: () => invoke<string>('get_instances_dir'),
 
   setInstancesDir: (path: string) =>
-    invoke<string>('set_instances_dir', { path }),
+    invoke<string>('set_instances_dir', { newPath: path }),
 
   openPath: (path: string) => invoke<void>('open_path', { path }),
 
@@ -237,6 +237,8 @@ export const api = {
     largeImage?: string;
     /** Подпись картинки при наведении. */
     largeText?: string;
+    /** Кнопки под активностью (до 2). */
+    buttons?: { label: string; url: string }[];
   }) => invoke<void>('set_discord_presence', params),
 
   clearDiscordPresence: () => invoke<void>('clear_discord_presence'),

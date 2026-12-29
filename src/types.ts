@@ -90,6 +90,8 @@ export interface LauncherConfig {
   features?: { addons?: boolean; wiki?: boolean };
   /** Страница редактирования профиля на https://rivcraft.ru. */
   profile_edit_url?: string;
+  /** Кнопки под активностью Discord RPC (до 2): [{ label, url }]. */
+  rpc_buttons?: { label: string; url: string }[];
   wiki: WikiSection[];
   news?: NewsItem[];
   server_packs: ServerPack[];
